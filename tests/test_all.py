@@ -194,6 +194,24 @@ def test_zernike_aberrations():
     print("Zernike: Strehl %.4f against Marechal %.4f" % (strehl, mar))
 
 
+def test_defocus_sign_is_osa():
+    """The refraction defocus_D and the OSA coefficient c20 are one wavefront: defocus_D = -4 sqrt(3) c20 / r^2 (a myopic
+    eye, negative refraction, has a positive c20). With spherical aberration beside it (c40 0.15 um over 6 mm), c20 0.2 um
+    as a Zernike term and as the matching refraction (-0.1540 D) give the same point spread to 1e-9, and the opposite
+    refraction does not (a whole-wavefront flip is invisible alone, not beside
+    an even mode)."""
+    pix, R = 0.25 / 60.0, 3.0
+    c20, c40 = 0.2, 0.15
+    M = -4 * math.sqrt(3) * c20 / R ** 2
+    kz = optics.psf(550.0, 6.0, 0.0, pix, 63, zernike_um={(2, 0): c20, (4, 0): c40}, zernike_pupil_mm=6.0)
+    kd = optics.psf(550.0, 6.0, M, pix, 63, zernike_um={(4, 0): c40}, zernike_pupil_mm=6.0)
+    kw = optics.psf(550.0, 6.0, -M, pix, 63, zernike_um={(4, 0): c40}, zernike_pupil_mm=6.0)
+    same, wrong = float(np.max(np.abs(kz - kd))), float(np.max(np.abs(kz - kw)))
+    assert same < 1e-9 * kz.max() and wrong > 1e-3 * kz.max(), (same, wrong, kz.max())
+    print("defocus sign: refraction %.4f D against c20 %.2f um: largest difference %.2e (opposite sign %.2e), peak %.2e" % (
+        M, c20, same, wrong, kz.max()))
+
+
 def test_human_mosaic():
     """The human mosaic at its defaults over +-0.25 mm: density at 0.1 and 0.2 mm within 5 percent of the same windows
     over the input density (Curcio 1990 as read); six-sided Voronoi cells 50 to 60 percent (measured 55); the measured
@@ -286,6 +304,22 @@ def test_cone_apertures():
     assert all(abs(g / w - 1) < 0.02 for g, w in zip(got, want)), (got, want)
     print("cone apertures: lattice spacing to %.1e deg; grating contrast %.4f / %.4f against %.4f / %.4f" % (
         float(np.max(np.abs(loc[inner] - sp))), got[0], got[1], want[0], want[1]))
+
+
+def test_thin_strip_blurs_like_a_tall_image():
+    """A strip 9 rows high blurs as the middle row of a square image of the same content (a vertical edge, 1 D of
+    defocus, 0.1 arcmin pixels): the point spread is no longer cut to the strip's height (it was cut to
+    0.9 arcmin, with errors of 18 to 77 percent)."""
+    pix = 0.1 / 60.0
+    wl = np.array([550.0])
+    x = np.arange(101)
+    tall = np.repeat(np.where(x < 50, 0.2, 1.0)[None, :, None], 101, axis=0)
+    strip = tall[46:55]
+    rt = optics.retinal_image(tall, wl, pix, 3.0, focus_nm=550.0, extra_defocus_D=1.0)
+    rs = optics.retinal_image(strip, wl, pix, 3.0, focus_nm=550.0, extra_defocus_D=1.0)
+    d = float(np.max(np.abs(rs[4, :, 0] - rt[50, :, 0])))
+    assert d < 1e-9, d
+    print("thin strip: largest difference from the tall image's middle row %.1e" % d)
 
 
 if __name__ == "__main__":

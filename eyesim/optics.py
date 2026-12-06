@@ -49,7 +49,9 @@ def psf(wl_nm, pupil_mm, defocus_D, pixel_deg, size_px, oversample=4, zernike_um
     """The point spread of one wavelength on an image grid of pixel_deg, size_px x size_px (odd), sum 1. Computed by the
     Fourier transform of the pupil function on a finer grid (fine enough for the pupil's diffraction), then binned.
     zernike_um: {(n, m): coefficient in micrometres} defined over a pupil of zernike_pupil_mm (at least pupil_mm: the
-    wavefront is evaluated on the smaller disc, which needs no rescaling)."""
+    wavefront is evaluated on the smaller disc, which needs no rescaling). defocus_D is a refraction in dioptres
+    (negative = myopic): defocus_D = -4 sqrt(3) c20 / r^2 (c20 in um, r the pupil radius in mm) gives the same point
+    spread as the OSA coefficient c20."""
     lam = wl_nm * 1e-9
     a = pupil_mm * 1e-3 / 2.0
     pix = np.radians(pixel_deg)
@@ -63,7 +65,11 @@ def psf(wl_nm, pupil_mm, defocus_D, pixel_deg, size_px, oversample=4, zernike_um
     U, V = np.meshgrid(u, u)
     r2 = U * U + V * V
     inside = r2 <= a * a
-    wave = defocus_D * r2 / 2.0
+    # defocus_D is signed as a refraction (negative = myopic, as chromatic_defocus_D gives the blue end); in the OSA/ANSI
+    # convention the Zernike terms below use, a myopic eye's defocus wavefront is positive (M = -4 sqrt(3) c20 / r^2),
+    # so the defocus enters as -defocus_D r^2 / 2 (before 7 Dec 2026 it entered with the opposite sign, which showed
+    # only together with even Zernike modes such as spherical aberration)
+    wave = -defocus_D * r2 / 2.0
     if zernike_um:
         a0 = (zernike_pupil_mm or pupil_mm) * 1e-3 / 2.0
         if a0 < a - 1e-12:
@@ -91,9 +97,13 @@ def retinal_image(radiance, wl_nm, pixel_deg, pupil_mm, focus_nm=570.0, extra_de
     cone catches (retina.py)."""
     radiance = np.asarray(radiance, dtype=float)
     H, W, n = radiance.shape
-    m = int(min(H, W))
-    cap = m if m % 2 == 1 else m - 1                       # the point spread can be no larger than the image
-    psf_size_px = cap if psf_size_px is None else min(int(psf_size_px), cap)
+    # the point spread's default size follows the image's longer side (the image is padded with its own edge values
+    # below, so a spread larger than the image does not wrap round); until 7 Dec 2026 it was capped at the shorter
+    # side, which cut the spread short on a thin strip without a word
+    m = int(max(H, W))
+    psf_size_px = (m if m % 2 == 1 else m - 1) if psf_size_px is None else int(psf_size_px)
+    if psf_size_px % 2 == 0:
+        psf_size_px += 1
     out = np.empty_like(radiance)
     dD = chromatic_defocus_D(wl_nm, focus_nm) if axial else np.zeros(len(wl_nm))
     ox, oy = (pupil_offset_mm, 0.0) if np.ndim(pupil_offset_mm) == 0 else tuple(pupil_offset_mm)
