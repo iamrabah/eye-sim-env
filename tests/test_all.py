@@ -196,8 +196,10 @@ def test_zernike_aberrations():
 
 def test_human_mosaic():
     """The human mosaic at its defaults over +-0.25 mm: density at 0.1 and 0.2 mm within 5 percent of the same windows
-    over the input density (Curcio 1990 as read); six-sided Voronoi cells 50 to 60 percent (measured 55); S cones none
-    inside the 100 um S-free disc and 1.5 to 5.5 percent of cones at 0.1 to 0.5 mm (Curcio 1991); the L fraction asked;
+    over the input density (Curcio 1990 as read); six-sided Voronoi cells 50 to 60 percent (measured 55); the measured
+    S-free zone (twice the distance to the nearest S cone) 80 to 130 um across (about 100 um in histology, Curcio 1991;
+    118 um in psychophysics; the default input of 0.075 mm gave 83 to 115 um over five seeds) and S cones 1.5 to 5.5
+    percent of cones at 0.1 to 0.5 mm (Curcio 1991); the L fraction asked;
     the eye's millimetre-to-degree map gives 1.241 deg at 0.35 mm (the reconstruction's own check)."""
     from eyesim import retina_mosaic as RM
     assert abs(float(RM.mm_to_deg(0.35)) - 1.241) < 0.001
@@ -206,7 +208,7 @@ def test_human_mosaic():
     for w in (0.1, 0.2):
         assert abs(c["density_mm2"][w] / c["density_expected_mm2"][w] - 1) < 0.05, (w, c["density_mm2"][w], c["density_expected_mm2"][w])
     assert 0.50 <= c["voronoi_sides"][6] <= 0.60, c["voronoi_sides"]
-    assert c["s_free_radius_mm"] >= 0.05 and 0.015 <= c["s_fraction_0.1_to_0.5mm"] <= 0.055, c
+    assert 0.080 <= 2 * c["s_free_radius_mm"] <= 0.130 and 0.015 <= c["s_fraction_0.1_to_0.5mm"] <= 0.055, c
     assert abs(c["l_fraction"] - 0.71) < 0.02
     print("human mosaic: %d cones, six-sided %.1f percent, S fraction %.2f percent, L fraction %.3f" % (
         len(m["type"]), 100 * c["voronoi_sides"][6], 100 * c["s_fraction_0.1_to_0.5mm"], c["l_fraction"]))
@@ -254,6 +256,36 @@ def test_measured_oled():
     for v, (x, y) in zip(s.xyz_of_primaries[:3], want):
         assert abs(v[0] / v.sum() - x) < 0.002 and abs(v[1] / v.sum() - y) < 0.002, (v[0] / v.sum(), v[1] / v.sum(), x, y)
     print("measured OLED: primaries", [tuple(np.round(v[:2] / v.sum(), 3)) for v in s.xyz_of_primaries[:3]])
+
+
+def test_cone_apertures():
+    """Each cone's aperture from its local spacing: on a triangular lattice 0.6 arcmin apart the local spacing is the
+    lattice's to 1e-9 deg; an array of equal widths gives the same catches as the one width, exactly; two cones with
+    widths 0.5 and 1.0 arcmin (FWHM) on a 30 c/deg vertical grating keep the Gaussian's contrast exp(-2 pi^2 s^2 f^2),
+    s = FWHM / 2.3548, to 2 percent."""
+    from eyesim import retina
+    sp = 0.6 / 60.0
+    pts = np.array([(i * sp + 0.5 * sp * (j % 2), j * sp * math.sqrt(3) / 2) for i in range(-8, 9) for j in range(-8, 9)])
+    loc = retina.local_spacing_deg(pts)
+    inner = np.hypot(pts[:, 0], pts[:, 1]) < 4 * sp
+    assert np.max(np.abs(loc[inner] - sp)) < 1e-9, np.max(np.abs(loc[inner] - sp))
+    pix, f = 0.05 / 60.0, 30.0
+    n = 400
+    xs = (np.arange(n) - n / 2 + 0.5) * pix
+    img = np.repeat((1.0 + 0.5 * np.cos(2 * np.pi * f * xs))[None, :, None], n, axis=0).repeat(3, axis=2)
+    origin = (xs[0], -xs[0])
+    typ = np.zeros(len(pts), int)
+    one = retina.cone_catches(img, pix, pts * 0.2, typ, 0.5 / 60.0, origin)
+    arr = retina.cone_catches(img, pix, pts * 0.2, typ, np.full(len(pts), 0.5 / 60.0), origin)
+    assert np.array_equal(one, arr)
+    cones = np.array([[0.0, 0.0], [1.0 / (2 * f), 0.0], [0.0, 0.0], [1.0 / (2 * f), 0.0]])
+    widths = np.array([0.5, 0.5, 1.0, 1.0]) / 60.0
+    c = retina.cone_catches(img, pix, cones, np.zeros(4, int), widths, origin)
+    got = [(c[0] - c[1]) / 2 / 0.5, (c[2] - c[3]) / 2 / 0.5]
+    want = [math.exp(-2 * math.pi ** 2 * (w / 2.3548) ** 2 * f ** 2) for w in (0.5 / 60.0, 1.0 / 60.0)]
+    assert all(abs(g / w - 1) < 0.02 for g, w in zip(got, want)), (got, want)
+    print("cone apertures: lattice spacing to %.1e deg; grating contrast %.4f / %.4f against %.4f / %.4f" % (
+        float(np.max(np.abs(loc[inner] - sp))), got[0], got[1], want[0], want[1]))
 
 
 if __name__ == "__main__":

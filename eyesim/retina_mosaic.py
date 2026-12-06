@@ -76,8 +76,13 @@ def s_density_mm2(r_mm, s_free_diameter_mm=0.1):
 
 
 def generate(region_mm=(-0.3, 0.3, -0.3, 0.3), peak=None, iterations=12, l_fraction=0.71, clump_mm=0.0,
-             s_free_diameter_mm=0.1, s_dmin_factor=0.35, raster_per_cone=60, seed=0):
-    """A mosaic: dict with x_mm, y_mm, x_deg, y_deg, type (0 L, 1 M, 2 S) and the inputs used."""
+             s_free_diameter_mm=0.075, s_dmin_factor=0.35, raster_per_cone=60, seed=0):
+    """A mosaic: dict with x_mm, y_mm, x_deg, y_deg, type (0 L, 1 M, 2 S) and the inputs used.
+
+    s_free_diameter_mm is the input disc where the S density is zero; the nearest S cones then sit inside the density's
+    rise, so the measured S-free zone (twice the distance to the nearest S cone) is wider than the input. Calibrated: an
+    input of 0.075 mm gives a measured zone of 94.9 um on average over seeds 0 to 4 (83 to 115), against about 100 um in
+    histology; an input of 0.1 mm gives 126.9 um."""
     rng = np.random.default_rng(seed)
     dens = lambda r: cone_density_mm2(r, peak)
     pts = mosaic.weighted_voronoi(dens, region_mm, iterations=iterations, raster_per_cone=raster_per_cone, seed=seed)

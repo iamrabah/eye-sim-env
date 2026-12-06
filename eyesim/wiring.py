@@ -88,10 +88,17 @@ def _pool(tree, xy_mm, u, typ, centre_mm, radius_mm, allowed, weight_sum):
     return weight_sum * float(np.sum(w * u[idx]) / max(np.sum(w), 1e-30))
 
 
+HUMAN_FOVEA_FRACTIONS = {"parasol_fraction": 26 / 599, "sbc_fraction": 12 / 599}   # Kim et al. 2026, a human foveal volume
+
+
 def run(cone_xy_deg, cone_type, cone_catch, absolute=False, rho_midget=0.45, rho_parasol=0.39, sbc_lm_scale=1 / 0.92,
-        sigma_r=0.0, seed=0, background=None):
+        sigma_r=0.0, seed=0, background=None, parasol_fraction=0.08, sbc_fraction=0.01):
     """The circuits on one frame. Returns {class: dict(xy_deg, g, r)} for 'midget_on', 'midget_off', 'parasol_on',
-    'parasol_off', 'sbc', plus 'u' (the adapted cone signals). rho_* = 0 removes the surrounds (the pH-buffer test)."""
+    'parasol_off', 'sbc', plus 'u' (the adapted cone signals). rho_* = 0 removes the surrounds (the pH-buffer test).
+    parasol_fraction and sbc_fraction are shares of the total ganglion cell density (Watson 2014, eq. 4); the defaults
+    are single numbers for the central retina from macaque (parasol about 8 percent, Silveira and Perry 1991; small
+    bistratified about 1 percent, Dacey 1993). The human fovea's counts (Kim et al. 2026: 26 parasol and 12 small
+    bistratified of 599 ganglion cells) are HUMAN_FOVEA_FRACTIONS."""
     rng = np.random.default_rng(seed)
     xy_deg = np.asarray(cone_xy_deg, dtype=float)
     typ = np.asarray(cone_type)
@@ -132,7 +139,7 @@ def run(cone_xy_deg, cone_type, cone_catch, absolute=False, rho_midget=0.45, rho
         r = b + R * np.maximum(sign * g, 0) / (np.maximum(sign * g, 0) + C50) + sigma_r * rng.normal(size=len(g))
         out[name] = {"xy_deg": cxy, "g": g, "r": r}
     for name, sign in (("parasol_on", +1), ("parasol_off", -1)):
-        cxy = cells(lambda r: 0.5 * 0.08 * watson_dgf(r))
+        cxy = cells(lambda r: 0.5 * parasol_fraction * watson_dgf(r))
         cmm = place(cxy)
         g = np.zeros(len(cxy))
         for k, c in enumerate(cmm):
@@ -144,7 +151,7 @@ def run(cone_xy_deg, cone_type, cone_catch, absolute=False, rho_midget=0.45, rho
         R, C50, b = NR["parasol"]
         r = b + R * np.maximum(sign * g, 0) / (np.maximum(sign * g, 0) + C50) + sigma_r * rng.normal(size=len(g))
         out[name] = {"xy_deg": cxy, "g": g, "r": r}
-    cxy = cells(lambda r: 0.01 * watson_dgf(r))
+    cxy = cells(lambda r: sbc_fraction * watson_dgf(r))
     cmm = place(cxy)
     g = np.zeros(len(cxy))
     for k, c in enumerate(cmm):
