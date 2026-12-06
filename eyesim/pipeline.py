@@ -61,8 +61,11 @@ def simulate(scene_radiance, wl, scene_pixel_deg, screen, viewer, exposure="whit
                    "relaxed_lattice": mosaic.relaxed_lattice}[mosaic_method]
             xy = gen(density, region, seed=seed, **(mosaic_kw or {}))
             typ = mosaic.assign_types(xy, seed=seed, **(types_kw or {}))
-        ap = cone_aperture_deg if cone_aperture_deg is not None else 0.5 * float(mosaic.measure(xy)["nn_mean_deg"])
-        catch = retina.cone_catches(retinal_lms, pixel_deg, xy, typ, ap, origin)
+        # each cone's aperture: a Gaussian of FWHM half its local spacing (one width for a uniform mosaic; on the human
+        # mosaic the spacing grows with eccentricity, and so does the aperture)
+        ap = cone_aperture_deg if cone_aperture_deg is not None else 0.5 * retina.local_spacing_deg(xy)
+        blurred = {}
+        catch = retina.cone_catches(retinal_lms, pixel_deg, xy, typ, ap, origin, cache=blurred)
         px = np.column_stack([(xy[:, 0] - origin[0]) / pixel_deg, (origin[1] - xy[:, 1]) / pixel_deg])
         ii = np.clip(np.round(px[:, 1]).astype(int), 0, H - 1)
         jj = np.clip(np.round(px[:, 0]).astype(int), 0, W - 1)
@@ -84,7 +87,7 @@ def simulate(scene_radiance, wl, scene_pixel_deg, screen, viewer, exposure="whit
             dt = drift["dt_s"]
         extra["eye_path_deg"] = path
         extra["frame_dt_s"] = float(dt)
-        frames = np.stack([retina.cone_catches(retinal_lms, pixel_deg, xy + d, typ, ap, origin) for d in path])
+        frames = np.stack([retina.cone_catches(retinal_lms, pixel_deg, xy + d, typ, ap, origin, cache=blurred) for d in path])
         extra["drift_deg"] = path
         extra["cone_catch_frames"] = frames
         if eye_constants is not None:

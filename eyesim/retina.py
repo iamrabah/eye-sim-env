@@ -49,20 +49,50 @@ def _gauss_blur(img, sigma_px):
     return np.real(np.fft.ifft2(np.fft.fft2(img) * G))
 
 
-def cone_catches(cls_img, pixel_deg, cone_xy_deg, cone_type, aperture_deg, origin_deg=(0.0, 0.0)):
+def cone_catches(cls_img, pixel_deg, cone_xy_deg, cone_type, aperture_deg, origin_deg=(0.0, 0.0), cache=None):
     """Each cone's excitation (N,): its class's image, blurred by a Gaussian aperture of FWHM aperture_deg, read at the
     cone's position. Image pixel (row 0, col 0) sits at origin_deg (x, y) - pixel centres; y grows upward in degrees and
-    downward in rows. Cones outside the image read the nearest edge."""
+    downward in rows. Cones outside the image read the nearest edge.
+
+    aperture_deg is one width for all cones or one per cone (N,). Per-cone widths are grouped in levels an eighth of an
+    octave apart, each level blurred at its members' mean width (within 4.4 percent of each member's own). cache (a dict)
+    keeps the blurred images between calls on the same image, as when the eye moves over it frame by frame."""
     H, W, _ = cls_img.shape
     xy = np.asarray(cone_xy_deg, dtype=float)
+    typ = np.asarray(cone_type)
     px = np.column_stack([(xy[:, 0] - origin_deg[0]) / pixel_deg, (origin_deg[1] - xy[:, 1]) / pixel_deg])
-    sigma = aperture_deg / pixel_deg / (2 * np.sqrt(2 * np.log(2)))
+    ap = np.asarray(aperture_deg, dtype=float)
+    per_cone = ap.ndim > 0
+    if per_cone:
+        level = np.round(np.log2(np.maximum(ap, 1e-12)) * 8.0).astype(int)
+    else:
+        level = np.zeros(len(xy), int)
+    cache = {} if cache is None else cache
+    k_fwhm = pixel_deg * 2 * np.sqrt(2 * np.log(2))
     out = np.zeros(len(xy))
     for k in range(3):
-        m = np.asarray(cone_type) == k
-        if np.any(m):
-            out[m] = _bilinear(_gauss_blur(cls_img[..., k], sigma), px[m])
+        mk = typ == k
+        for lev in np.unique(level[mk]):
+            m = mk & (level == lev)
+            width = float(ap[m].mean()) if per_cone else float(ap)
+            key = (k, int(lev), width)
+            if key not in cache:
+                cache[key] = _gauss_blur(cls_img[..., k], width / k_fwhm)
+            out[m] = _bilinear(cache[key], px[m])
     return out
+
+
+def local_spacing_deg(cone_xy_deg, k=6):
+    """Each cone's local spacing: the mean nearest-neighbour distance over the cone and its k nearest neighbours (for a
+    triangular lattice, the lattice spacing)."""
+    from scipy.spatial import cKDTree
+    xy = np.asarray(cone_xy_deg, dtype=float)
+    if len(xy) < 2:
+        return np.zeros(len(xy))
+    t = cKDTree(xy)
+    nn = t.query(xy, k=2)[0][:, 1]
+    idx = t.query(xy, k=min(k + 1, len(xy)))[1]
+    return nn[idx].mean(axis=1)
 
 
 def absolute_rate(rel_catch, pupil_mm, eye, wl, fundamentals):

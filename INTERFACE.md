@@ -31,7 +31,7 @@ holds one full `inputs` (load it with `numpy.load`; nested keys are flattened as
 | `retinal_lms` | (H, W, 3) | as `screen_lms` | cone excitations of the retinal image |
 | `cone_xy_deg` | (N, 2) | deg | cone positions (N may be 0 when no mosaic is made) |
 | `cone_type` | (N,) | | 0 L, 1 M, 2 S |
-| `cone_catch` | (N,) | as `retinal_lms` | each cone's excitation through its aperture |
+| `cone_catch` | (N,) | as `retinal_lms` | each cone's excitation through its aperture (a Gaussian of FWHM half the cone's local spacing, unless one is given) |
 | `cone_radiance` | (N, n) | as `screen_radiance` | the retinal spectrum at each cone |
 | `cone_fundamentals` | (n, 3) | peak 1 | L, M, S fundamentals on the grid (energy units) |
 | `cmf_xyz` | (n, 3) | | CIE 1931 2 degree colour matching functions on the grid |
