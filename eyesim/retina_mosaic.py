@@ -50,6 +50,87 @@ def _table():
     return arr[:, 0], arr[:, 1]
 
 
+def rod_density_mm2(r_mm):
+    """Rods per mm^2 at eccentricity r (mm): the table interpolated linearly (data/rod_density_mean4_mm.csv, Curcio,
+    Sloan, Kalina and Hendrickson 1990, Fig. 9A, mean of four meridians; zero in the rod-free centre, where the text puts
+    the first rods 100 to 200 um out)."""
+    arr = np.loadtxt(os.path.join(data.DATA, "rod_density_mean4_mm.csv"), delimiter=",", skiprows=1)
+    return np.interp(np.asarray(r_mm, dtype=float), arr[:, 0], arr[:, 1])
+
+
+def cone_inner_diameter_um(r_mm):
+    """A cone's inner-segment diameter (um) by eccentricity: 3.3 um where rods first intrude (100 to 200 um, taken at
+    0.15 mm) and 4.5 um at 400 to 500 um (taken at 0.45 mm), linear between and constant outside (Curcio, Sloan, Kalina
+    and Hendrickson 1990, as read in the mosaic survey). Used only to keep rods out of the cones' places."""
+    return np.interp(np.asarray(r_mm, dtype=float), [0.15, 0.45], [3.3, 4.5])
+
+
+def place_rods(m, rod_diameter_um=1.5, seed=0, ring_mm=0.02, candidates_per_rod=4, clear_rod_radius=False):
+    """Rods in the gaps of a cone mosaic m (from generate): in each ring of ring_mm, as many rods as the table's density
+    over the ring's area within the region, placed in random order where a rod overlaps neither a cone's inner segment
+    nor another rod (a rod's centre outside every cone's inner segment; with clear_rod_radius the whole rod outside it,
+    which the cone mosaic's rigid places leave almost no room for near the rod-free edge, where real cones deform). The
+    cone's inner segment is cone_inner_diameter_um. rod_diameter_um is a choice: 1.5 um follows the one point on the page (at 400 to 500 um the cones are
+    4.5 um, "three times larger than the rods"), held constant outward. Returns a dict with x_mm, y_mm, x_deg, y_deg and
+    the inputs used."""
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(seed)
+    x0, x1, y0, y1 = m["inputs"]["region_mm"]
+    # the target count per ring: the density integrated over the ring's part of the region (a fine raster)
+    step = 0.002
+    gx, gy = np.meshgrid(np.arange(x0 + step / 2, x1, step), np.arange(y0 + step / 2, y1, step))
+    gr = np.hypot(gx, gy).ravel()
+    ring = np.floor(gr / ring_mm).astype(int)
+    want = np.bincount(ring, weights=rod_density_mm2(gr) * step * step)
+    total = int(round(float(want.sum())))
+    if total == 0:
+        return {"x_mm": np.zeros(0), "y_mm": np.zeros(0), "x_deg": np.zeros(0), "y_deg": np.zeros(0),
+                "inputs": dict(rod_diameter_um=rod_diameter_um, seed=seed)}
+    # candidates with density proportional to the table's (a thinned uniform draw)
+    dmax = float(rod_density_mm2(gr).max())
+    n_c = max(candidates_per_rod * total, 1000)
+    cx = rng.uniform(x0, x1, 4 * n_c)
+    cy = rng.uniform(y0, y1, 4 * n_c)
+    cr = np.hypot(cx, cy)
+    keep = rng.uniform(size=cx.size) < rod_density_mm2(cr) / dmax
+    cx, cy, cr = cx[keep][:n_c], cy[keep][:n_c], cr[keep][:n_c]
+    # not inside a cone: farther from every cone centre than the two radii together
+    cones = cKDTree(np.column_stack([m["x_mm"], m["y_mm"]]))
+    dc, _ = cones.query(np.column_stack([cx, cy]))
+    clear = dc * 1000.0 > 0.5 * (cone_inner_diameter_um(cr) + (rod_diameter_um if clear_rod_radius else 0.0))
+    cx, cy, cr = cx[clear], cy[clear], cr[clear]
+    # greedy in random order: a ring takes rods up to its count; rods do not overlap
+    have = np.zeros_like(want)
+    cell = rod_diameter_um / 1000.0
+    grid = {}
+    out = []
+    for i in rng.permutation(cx.size):
+        k = int(cr[i] // ring_mm)
+        if k >= want.size or have[k] + 1 > want[k] + 0.5:
+            continue
+        gi, gj = int(cx[i] // cell), int(cy[i] // cell)
+        near = False
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                for (px, py) in grid.get((gi + di, gj + dj), ()):
+                    if (px - cx[i]) ** 2 + (py - cy[i]) ** 2 < cell * cell:
+                        near = True
+                        break
+                if near:
+                    break
+            if near:
+                break
+        if near:
+            continue
+        grid.setdefault((gi, gj), []).append((cx[i], cy[i]))
+        out.append(i)
+        have[k] += 1
+    rx, ry = cx[out], cy[out]
+    return {"x_mm": rx, "y_mm": ry,
+            "x_deg": np.sign(rx) * mm_to_deg(np.abs(rx)), "y_deg": np.sign(ry) * mm_to_deg(np.abs(ry)),
+            "inputs": dict(rod_diameter_um=rod_diameter_um, seed=seed, ring_mm=ring_mm, clear_rod_radius=clear_rod_radius)}
+
+
 def cone_density_mm2(r_mm, peak=None, reshape_mm=0.1):
     """Cones per mm^2 at eccentricity r (mm): the table interpolated in log density; with a subject's peak, the table
     plus (peak - table peak) g(r), g(r) = exp(-(r / a)^2)(1 - (r / a)^2), which integrates to zero over the plane, so the

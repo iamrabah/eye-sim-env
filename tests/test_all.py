@@ -389,6 +389,32 @@ def test_cone_apertures():
         float(np.max(np.abs(loc[inner] - sp))), got[0], got[1], want[0], want[1]))
 
 
+def test_rods():
+    """Rods placed in the gaps of the human cone mosaic over +-0.3 mm (data/rod_density_mean4_mm.csv, Curcio 1990 Fig. 9A):
+    the density in rings at 0.2 and 0.28 mm within 10 percent of the table; the first rod between 100 and 200 um from the
+    centre (the page: rods first appear 100 to 200 um out); no rod centre inside a cone's inner segment; no two rods
+    closer than their 1.5 um diameter (a stated choice)."""
+    from scipy.spatial import cKDTree
+    from eyesim import retina_mosaic as RM
+    m = RM.generate((-0.3, 0.3, -0.3, 0.3))
+    rods = RM.place_rods(m)
+    xy = np.column_stack([rods["x_mm"], rods["y_mm"]])
+    r = np.hypot(xy[:, 0], xy[:, 1])
+    ratios = []
+    for c in (0.2, 0.28):
+        sel = (r >= c - 0.01) & (r < c + 0.01)
+        area = np.pi * ((c + 0.01) ** 2 - (c - 0.01) ** 2)
+        ratios.append(float(sel.sum() / area / RM.rod_density_mm2(c)))
+    assert all(abs(q - 1) < 0.10 for q in ratios), ratios
+    assert 0.100 <= r.min() <= 0.200, r.min()
+    dc, _ = cKDTree(np.column_stack([m["x_mm"], m["y_mm"]])).query(xy)
+    assert np.all(dc * 1000 > 0.5 * RM.cone_inner_diameter_um(r))
+    dr = cKDTree(xy).query(xy, k=2)[0][:, 1]
+    assert dr.min() * 1000 >= 1.5 - 1e-9, dr.min()
+    print("rods: %d placed; density against the table %.3f and %.3f at 0.2 and 0.28 mm; first rod at %.0f um" % (
+        len(r), ratios[0], ratios[1], 1000 * r.min()))
+
+
 def test_typical_eye():
     """The typical eye's preset (Thibos 2002: c(4,0) = +0.15 um over 6 mm, OSA). At each pupil's best focus (the eye
     refocuses), its spherical aberration lowers the point spread's peak sharply at 6 mm and hardly at 3 mm: over the
