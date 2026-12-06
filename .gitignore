@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+out/
+# local adapters for models that are not part of this repository are never committed
+adapters_local/
+local_*.py
+# a local copy that may not be redistributed; the published table is data/cie/CIE_lms_cf_2deg.csv
+data/cone_fundamentals_2deg.csv

@@ -1,0 +1,219 @@
+"""Tests. Run: python tests/test_all.py (or pytest). Each checks a number known from the standard or the formula cited."""
+import math
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, ROOT)
+
+from eyesim import mosaic, optics, png, room, screen as scr, spectra  # noqa: E402
+
+
+def test_transfer_functions():
+    """sRGB, BT.1886, PQ and HLG at their defining points and round trips."""
+    v = np.linspace(0, 1, 101)
+    assert np.max(np.abs(scr.linear_to_srgb(scr.srgb_to_linear(v)) - v)) < 1e-12
+    assert abs(scr.bt1886_to_luminance(1.0, 100.0, 0.1) - 100.0) < 1e-9 and abs(scr.bt1886_to_luminance(0.0, 100.0, 0.1) - 0.1) < 1e-9
+    assert abs(scr.pq_to_luminance(1.0) - 10000.0) < 1e-6
+    lum = np.array([0.1, 1.0, 100.0, 1000.0])
+    assert np.max(np.abs(scr.pq_to_luminance(scr.luminance_to_pq(lum)) / lum - 1)) < 1e-9
+    assert abs(scr.hlg_to_scene_linear(0.5) - 1.0 / 12.0) < 1e-6       # both branches meet at V = 0.5, E = 1/12
+    assert abs(scr.hlg_to_scene_linear(1.0) - 1.0) < 1e-6
+    assert abs(scr.hlg_system_gamma(1000.0) - 1.2) < 1e-12
+    print("transfer functions: ok")
+
+
+def test_diffraction_mtf():
+    """A focused round pupil's MTF at half its cutoff, (2 / pi)(acos s - s sqrt(1 - s^2)) at s = 0.5 = 0.391, from the
+    PSF computed by optics.psf (3 mm, 550 nm, pixels of 0.1 arcmin); tolerance 0.01."""
+    lam, D = 550e-9, 3e-3
+    pix = 0.1 / 60.0
+    k = optics.psf(550.0, 3.0, 0.0, pix, 255)
+    mtf = np.abs(np.fft.fft2(k))
+    f = np.fft.fftfreq(255, d=math.radians(pix))                   # cycles per radian
+    fc = D / lam
+    i = int(np.argmin(np.abs(f - 0.5 * fc)))
+    s = f[i] / fc
+    want = (2 / math.pi) * (math.acos(s) - s * math.sqrt(1 - s * s))
+    assert abs(mtf[0, i] - want) < 0.01, (mtf[0, i], want)
+    print("diffraction MTF at s %.3f: %.4f (formula %.4f)" % (s, mtf[0, i], want))
+
+
+def test_chromatic_defocus():
+    """Thibos 1992 Equation 3: zero at the focused wavelength; 400 nm against 700 nm, hand computed from p, q, c."""
+    p, q, c = optics.THIBOS_1992
+    assert optics.chromatic_defocus_D(570.0, 570.0) == 0.0
+    want = (p - q / (0.4 - c)) - (p - q / (0.7 - c))
+    got = optics.chromatic_defocus_D(400.0, 570.0) - optics.chromatic_defocus_D(700.0, 570.0)
+    assert abs(got - want) < 1e-12
+    print("chromatic defocus 400 nm minus 700 nm: %.4f D" % got)
+
+
+def test_screen_white_and_layouts():
+    """A synthetic screen at full drive gives its peak and D65's chromaticity (0.3127, 0.3290); every subpixel layout keeps
+    each pixel's mean radiance."""
+    wl = spectra.grid(380, 780, 5)
+    s = scr.synthetic_screen(wl, peak_nits=120.0)
+    rad = s.emit(np.ones((1, 1, 3)))
+    from eyesim import data
+    xyz = spectra.KM * spectra.integrate(wl, rad, data.cmf_xyz(wl))[0, 0]
+    x, y = xyz[0] / xyz.sum(), xyz[1] / xyz.sum()
+    assert abs(xyz[1] - 120.0) < 1e-6 and abs(x - 0.3127) < 0.002 and abs(y - 0.3290) < 0.002, (xyz, x, y)
+    lin = np.random.default_rng(1).uniform(size=(4, 6, 3))
+    ref = s.emit(lin)
+    for lay, u in (("rgb_stripe", 3), ("bgr_stripe", 3), ("pentile_rgbg", 2), ("delta", 3)):
+        s.layout = lay
+        out = s.emit(lin)
+        mean = out.reshape(4, u, 6, u, -1).mean(axis=(1, 3))
+        if lay == "pentile_rgbg":     # R and B are shared between pixel pairs: compare 2 x 2 pixel means
+            mean = mean.reshape(2, 2, 3, 2, -1).mean(axis=(1, 3))
+            ref2 = ref.reshape(2, 2, 3, 2, -1).mean(axis=(1, 3))
+            assert np.max(np.abs(mean - ref2)) / ref2.max() < 0.35
+        else:
+            assert np.max(np.abs(mean - ref)) / ref.max() < 1e-12, lay
+    print("screen white %.3f cd/m^2 at (%.4f, %.4f); layouts keep the mean" % (xyz[1], x, y))
+
+
+def test_mosaic_numbers():
+    """Weighted Voronoi on a uniform density: the measured density within 3 percent of the target, a regularity index
+    far above a random (Poisson) pattern's (about 1.9), no S cone inside the S-free zone, and the L to M ratio asked."""
+    dens = lambda e: np.full(np.shape(e), 10000.0)
+    region = (-0.3, 0.3, -0.3, 0.3)
+    pts = mosaic.weighted_voronoi(dens, region, iterations=20, raster_per_cone=30)
+    typ = mosaic.assign_types(pts, l_to_m=2.0, s_fraction=0.06, s_free_diameter_deg=0.35)
+    m = mosaic.measure(pts, typ, region, ring_deg=[0.0, 0.1, 0.2, 0.3])
+    dens_meas = len(pts) / 0.36
+    assert abs(dens_meas / 10000.0 - 1) < 0.03
+    assert m["regularity_index"] > 4.0, m["regularity_index"]
+    assert m["s_free_radius_deg"] > 0.175
+    assert abs(m["l_to_m"] / 2.0 - 1) < 0.1
+    print("mosaic: n %d, regularity %.2f, L:M %.2f, S fraction %.3f, S-free radius %.3f deg" % (
+        m["n"], m["regularity_index"], m["l_to_m"], m["s_fraction"], m["s_free_radius_deg"]))
+
+
+def test_cielab_adapter():
+    """L* of a grey at 18 percent of the white: 116 x 0.18^(1/3) - 16 = 49.496."""
+    sys.path.insert(0, os.path.join(ROOT, "adapters"))
+    import cielab
+    out = cielab.model({"display_xyz": np.array([[[0.0, 18.0, 0.0]]]), "screen_white_xyz": np.array([95.0, 100.0, 108.9])})
+    assert abs(out["lightness"][0, 0] - (116 * 0.18 ** (1 / 3) - 16)) < 1e-9
+    print("CIELAB L* of 18 percent grey: %.3f" % out["lightness"][0, 0])
+
+
+def test_end_to_end():
+    """The runner on the synthetic chart with the CIELAB adapter: the files are written and the chart's white reads 100."""
+    from eyesim import run
+    with tempfile.TemporaryDirectory() as d:
+        inputs, out = run.main(["--model", os.path.join(ROOT, "adapters", "cielab.py"), "--out", d])
+        for f in ("waveform.png", "screen.png", "inputs.npz", "output.npz"):
+            assert os.path.getsize(os.path.join(d, f)) > 0
+        with open(os.path.join(d, "waveform.png"), "rb") as f:
+            assert f.read(8) == b"\x89PNG\r\n\x1a\n"
+    assert abs(float(np.max(out["lightness"])) - 100.0) < 0.5
+    print("end to end: ok, max lightness %.2f" % float(np.max(out["lightness"])))
+
+
+def test_png_and_image_input():
+    """The PNG writer and reader round-trip exactly; an sRGB image shown on the screen gives the CIELAB lightness the
+    screen's own sRGB preview of the chart had (the chart's range 21.25 to 100, to 0.01)."""
+    from eyesim import run
+    a = np.random.default_rng(3).uniform(size=(9, 11, 3))
+    with tempfile.TemporaryDirectory() as d:
+        png.write_png(os.path.join(d, "a.png"), a)
+        assert np.max(np.abs(png.read_png(os.path.join(d, "a.png")) - np.round(a * 255) / 255)) == 0.0
+        _, out1 = run.main(["--model", os.path.join(ROOT, "adapters", "cielab.py"), "--out", os.path.join(d, "r1")])
+        _, out2 = run.main(["--model", os.path.join(ROOT, "adapters", "cielab.py"), "--scene",
+                            os.path.join(d, "r1", "screen.png"), "--out", os.path.join(d, "r2")])
+    l1, l2 = np.asarray(out1["lightness"]), np.asarray(out2["lightness"])
+    assert abs(l1.min() - l2.min()) < 0.01 and abs(l1.max() - l2.max()) < 0.01, (l1.min(), l2.min(), l1.max(), l2.max())
+    print("png round trip exact; image input lightness %.2f to %.2f" % (l2.min(), l2.max()))
+
+
+def test_wiring_route():
+    """The wiring route's first version on the human mosaic (+-0.1 mm): a uniform field gives no generator signal; an
+    L-cone increment in a central patch makes ON midgets with M-cone centres negative (red-green opponency through the
+    mixed surround), and removing the surround (rho 0, the pH-buffer test) abolishes it; Watson's foveal ON midget
+    spacing is 0.530 arcmin."""
+    from eyesim import retina_mosaic as RM, wiring
+    from scipy.spatial import cKDTree
+    assert abs(60 * np.sqrt(2 / (np.sqrt(3) * float(wiring.midget_density(0.0)))) - 0.530) < 0.001
+    m = RM.generate((-0.1, 0.1, -0.1, 0.1))
+    xy = np.column_stack([m["x_deg"], m["y_deg"]]); typ = m["type"]
+    o = wiring.run(xy, typ, np.ones(len(typ)), background=(1.0, 1.0, 1.0))
+    assert max(float(np.abs(o[k]["g"]).max()) for k in ("midget_on", "midget_off", "parasol_on", "parasol_off", "sbc")) < 1e-12
+    inside = np.hypot(m["x_mm"], m["y_mm"]) < 0.04
+    c = np.where(inside & (typ == 0), 1.1, 1.0)
+    got = []
+    for rho in (0.45, 0.0):
+        o = wiring.run(xy, typ, c, rho_midget=rho, background=(1.0, 1.0, 1.0))
+        cxy = o["midget_on"]["xy_deg"]
+        ins = np.hypot(cxy[:, 0], cxy[:, 1]) < 0.04 / 0.282 * 0.8
+        ct = typ[cKDTree(xy).query(cxy)[1]]
+        got.append(float(o["midget_on"]["g"][ins & (ct == 1)].mean()))
+    assert got[0] < -0.01 and abs(got[1]) < 1e-12, got
+    print("wiring: uniform field silent; M-centre ON midgets in an L patch %+.4f with the surround, %+.4f without" % tuple(got))
+
+
+def test_reference_numbers():
+    """Reference values (computed from the standards' formulas): sRGB code 0.5 -> 0.214041 of the peak (1e-6);
+    BT.1886 code 0.5 with L_W 100, L_B 0 -> 18.9465 cd/m^2 (1e-4); PQ code 0.5081 -> 100.022 cd/m^2 (1e-3), code 1 ->
+    10000; and, when colour-science is installed, the CAM16 adapter on its documented example (XYZ 19.01, 20.00, 21.78;
+    white 95.05, 100.00, 108.88; L_A 318.31; Y_b 20; average surround) -> J 41.7312 (1e-4)."""
+    assert abs(float(scr.srgb_to_linear(0.5)) - 0.214041) < 1e-6
+    assert abs(float(scr.bt1886_to_luminance(0.5, 100.0, 0.0)) - 18.9465) < 1e-4
+    assert abs(float(scr.pq_to_luminance(0.5081)) - 100.022) < 1e-3 and abs(float(scr.pq_to_luminance(1.0)) - 10000.0) < 1e-6
+    try:
+        import colour  # noqa: F401
+    except ImportError:
+        print("reference numbers: ok (CAM16 skipped: colour-science not installed)")
+        return
+    sys.path.insert(0, os.path.join(ROOT, "adapters"))
+    import cam16
+    out = cam16.model({"display_xyz": np.array([[[19.01, 20.00, 21.78]]]), "screen_white_xyz": np.array([95.05, 100.00, 108.88])},
+                      L_A=318.31, Y_b=20.0)
+    assert abs(float(out["lightness"][0, 0]) - 41.7312) < 1e-4, out["lightness"]
+    print("reference numbers: sRGB, BT.1886, PQ ok; CAM16 J %.4f" % float(out["lightness"][0, 0]))
+
+
+def test_zernike_aberrations():
+    """The OSA Zernike terms have rms 1 over the disc (3 decimals by sampling), and a small spherical aberration lowers
+    the peak of the point spread as Marechal's approximation says: c40 0.03 um over 6 mm at 550 nm, Strehl within 0.01
+    of exp(-(2 pi c / lambda)^2) = 0.8892."""
+    rng = np.random.default_rng(0)
+    r = np.sqrt(rng.uniform(size=200000)); t = rng.uniform(0, 2 * np.pi, 200000)
+    for n, m in ((2, 0), (4, 0), (3, 1), (2, -2)):
+        assert abs(np.sqrt(np.mean(optics.zernike(n, m, r, t) ** 2)) - 1.0) < 3e-3
+    pix = 0.1 / 60.0
+    k0 = optics.psf(550.0, 6.0, 0.0, pix, 255)
+    k1 = optics.psf(550.0, 6.0, 0.0, pix, 255, zernike_um={(4, 0): 0.03}, zernike_pupil_mm=6.0)
+    strehl, mar = k1.max() / k0.max(), math.exp(-(2 * math.pi * 0.03 / 0.55) ** 2)
+    assert abs(strehl - mar) < 0.01, (strehl, mar)
+    print("Zernike: Strehl %.4f against Marechal %.4f" % (strehl, mar))
+
+
+def test_human_mosaic():
+    """The human mosaic at its defaults over +-0.25 mm: density at 0.1 and 0.2 mm within 5 percent of the same windows
+    over the input density (Curcio 1990 as read); six-sided Voronoi cells 50 to 60 percent (measured 55); S cones none
+    inside the 100 um S-free disc and 1.5 to 5.5 percent of cones at 0.1 to 0.5 mm (Curcio 1991); the L fraction asked;
+    the eye's millimetre-to-degree map gives 1.241 deg at 0.35 mm (the reconstruction's own check)."""
+    from eyesim import retina_mosaic as RM
+    assert abs(float(RM.mm_to_deg(0.35)) - 1.241) < 0.001
+    m = RM.generate((-0.25, 0.25, -0.25, 0.25))
+    c = RM.check(m, windows_mm=(0.1, 0.2))
+    for w in (0.1, 0.2):
+        assert abs(c["density_mm2"][w] / c["density_expected_mm2"][w] - 1) < 0.05, (w, c["density_mm2"][w], c["density_expected_mm2"][w])
+    assert 0.50 <= c["voronoi_sides"][6] <= 0.60, c["voronoi_sides"]
+    assert c["s_free_radius_mm"] >= 0.05 and 0.015 <= c["s_fraction_0.1_to_0.5mm"] <= 0.055, c
+    assert abs(c["l_fraction"] - 0.71) < 0.02
+    print("human mosaic: %d cones, six-sided %.1f percent, S fraction %.2f percent, L fraction %.3f" % (
+        len(m["type"]), 100 * c["voronoi_sides"][6], 100 * c["s_fraction_0.1_to_0.5mm"], c["l_fraction"]))
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+    print("ALL TESTS PASSED")

@@ -1,0 +1,3 @@
+numpy>=1.24
+scipy>=1.10        # cone mosaics (spatial trees)
+# optional: colour-science (BSD-3-Clause) for tools/build_data.py and adapters/cam16.py

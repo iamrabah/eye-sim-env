@@ -1,0 +1,18 @@
+# Data licences
+
+The code in this repository is under the MIT licence (`LICENSE`). The data tables are not. Each table keeps its own
+licence, listed here.
+
+| file | what it is | source | licence |
+|---|---|---|---|
+| `data/cie1931_2deg_xyz.csv` | CIE 1931 2 degree colour-matching functions, 1 nm | CIE 018:2019, Table 6; CIE dataset DOI 10.25039/CIE.DS.xvudnb9b | CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Attribution: "CIE (2019): CIE 1931 colour-matching functions, 2 degree observer (data table), International Commission on Illumination (CIE), Vienna, Austria, DOI:10.25039/CIE.DS.xvudnb9b". |
+| `data/illuminants.csv` | CIE standard illuminants D65 and A, 1 nm | CIE datasets: D65, DOI 10.25039/CIE.DS.hjfjmt59; A, DOI 10.25039/CIE.DS.8jsxjrsn | CC BY-SA 4.0, attribution to the CIE with the DOIs given here. |
+| `data/cie/CIE_lms_cf_2deg.csv` | CIE 2006 LMS cone fundamentals, 2 degree field, energy units, the CIE's own file unchanged | CIE dataset, DOI 10.25039/CIE.DS.tijidesg (CIE 170-1:2006; the same functions as Stockman and Sharpe 2000); fetched by `python tools/build_data.py --fetch-cie` | CC BY-SA 4.0. Attribution: "CIE (2006): CIE 2006 LMS cone fundamentals, 2 degree field size, in terms of energy (data table), International Commission on Illumination (CIE), Vienna, Austria, DOI:10.25039/CIE.DS.tijidesg". This is the cone table the environment uses whenever it is present. |
+| `data/cone_density_mean4_mm.csv` | human cone density against eccentricity (mm from the point of peak density), the mean of four meridians, 12 values | read from Figure 6 of Curcio, Sloan, Kalina and Hendrickson 1990, "Human photoreceptor topography", J Comp Neurol 292:497-523, doi 10.1002/cne.902920402 | The paper is the publisher's and is not reproduced here. The file holds 12 measured values read from its figure, given with this citation; no image, text or table of the paper is copied. Cite the paper when using them. |
+| `data/cone_fundamentals_2deg.csv` | a local fallback copy of the same functions, built by `tools/build_data.py` | another distribution of the same functions, whose terms allow use but do not grant redistribution | **Not published.** The file is named in `.gitignore` and stays on the machine that built it. |
+
+Tables under CC BY-SA 4.0 may be shared and adapted with attribution. Changes to them are shared under the same licence.
+The interpolation onto a 1 nm grid, where a table is coarser, is such a change.
+
+Data that may not be redistributed (some measured tables, larger image sets) is not stored here. A download script
+fetches it from its source, and its terms stay with that source.
