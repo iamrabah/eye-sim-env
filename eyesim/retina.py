@@ -97,8 +97,10 @@ def sweep_path(n_frames, dt_s, speed_deg_s, direction_deg, rhythm_hz, duty):
     t = np.arange(n_frames) * dt_s
     period = 1.0 / rhythm_hz
     move = duty * period
-    phase = np.mod(t, period)
     cycle = np.floor(t / period).astype(int)
+    # phase from the same rounding as cycle, never negative: at a cycle's first frame the eye is exactly where the last
+    # cycle left it (separate np.mod and floor could disagree by one rounding and leave steps of about 1e-17 deg)
+    phase = np.clip(t - cycle * period, 0.0, period)
     step = np.minimum(phase, move) * speed_deg_s                    # distance covered within this cycle
     sign = np.where(cycle % 2 == 0, 1.0, -1.0)
     base = np.where(cycle % 2 == 0, 0.0, move * speed_deg_s)        # odd cycles start at the far end and come back
