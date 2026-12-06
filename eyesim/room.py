@@ -6,6 +6,15 @@ import numpy as np
 from eyesim import data, spectra
 
 
+# The population's typical eye: over a 6 mm pupil, spherical aberration c(4,0) = +0.15 um in the OSA sign, every other
+# higher-order mode's population mean near zero (Thibos, Hong, Bradley and Cheng 2002, J Opt Soc Am A 19:2329: "c4,0 = 0.15
+# um (a typical amount of spherical aberration)"; "the population averages of Zernike coefficients were nearly zero for all
+# of the higher-order modes except spherical aberration"). A mean eye, not any one observer's; the spread across eyes is in
+# that paper's Fig. 6 and is not carried here. Over a pupil smaller than 6 mm the coefficient is read on the smaller disc,
+# where part of it is a defocus: the eye's best focus then moves (set extra_defocus_D to refocus).
+TYPICAL_EYE = {"zernike_um": {(4, 0): 0.15}, "zernike_pupil_mm": 6.0}
+
+
 class Viewer:
     """The viewer: pupil diameter (mm), the wavelength the eye focuses (nm), an extra defocus (dioptres), the pupil's
     offset from the achromatic axis (mm, for the transverse colour error), age (years; carried to models), viewing
@@ -17,6 +26,12 @@ class Viewer:
         self.pupil_mm, self.focus_nm, self.extra_defocus_D = pupil_mm, focus_nm, extra_defocus_D
         self.zernike_um, self.zernike_pupil_mm = zernike_um, zernike_pupil_mm
         self.pupil_offset_mm, self.age_years, self.distance_m, self.gaze_deg = pupil_offset_mm, age_years, distance_m, gaze_deg
+
+    @classmethod
+    def typical(cls, **kw):
+        """A viewer with the population's typical spherical aberration (TYPICAL_EYE) and any other settings given; the
+        pupil may be at most the 6 mm the coefficients are defined over."""
+        return cls(zernike_um=dict(TYPICAL_EYE["zernike_um"]), zernike_pupil_mm=TYPICAL_EYE["zernike_pupil_mm"], **kw)
 
     def as_dict(self):
         return dict(pupil_mm=self.pupil_mm, focus_nm=self.focus_nm, extra_defocus_D=self.extra_defocus_D,

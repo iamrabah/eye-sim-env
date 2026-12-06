@@ -72,6 +72,8 @@ def main(argv=None):
     ap.add_argument("--screen", default="synthetic")
     ap.add_argument("--pixel-arcmin", type=float, default=1.5)
     ap.add_argument("--pupil-mm", type=float, default=3.0)
+    ap.add_argument("--eye", default="perfect", choices=("perfect", "typical"),
+                    help="perfect: no higher-order aberrations; typical: the population's spherical aberration (Thibos 2002)")
     ap.add_argument("--cone-density", type=float, default=0.0,
                     help="cones per square degree, uniform (0: no mosaic). Use eyesim.mosaic.density_from_table for a measured profile.")
     ap.add_argument("--mosaic-deg", type=float, default=0.5, help="side of the central square the mosaic covers (deg)")
@@ -95,7 +97,7 @@ def main(argv=None):
     else:
         wl, rad, s, dens, truths = default_setup(a.scene, a.screen, density_per_deg2=a.cone_density or None,
                                                  with_truths=True)
-    viewer = room.Viewer(pupil_mm=a.pupil_mm)
+    viewer = room.Viewer.typical(pupil_mm=a.pupil_mm) if a.eye == "typical" else room.Viewer(pupil_mm=a.pupil_mm)
     h = a.mosaic_deg / 2.0
     mkw = {"iterations": 15, "raster_per_cone": 20} if a.mosaic_method == "weighted_voronoi" else {}
     if a.mosaic_method == "human":
@@ -143,8 +145,8 @@ def main(argv=None):
         # written only after the model has returned: the scene's own reflectance and light, for scoring a model's
         # surface and lighting fields one at a time (a score on the combined field cannot see a swapped split)
         np.savez_compressed(os.path.join(a.out, "truths.npz"), **truths)
-    print("model ran on %s grid; lightness %.2f to %.2f; tier %s (keys read: %s); wrote %s" % (
-        grid, float(np.nanmin(L)), float(np.nanmax(L)), res["tier"], ", ".join(res["read"]) or "-", a.out))
+    print("model ran on %s grid; lightness %.2f to %.2f; tier %s (keys read: %s); eye %s; wrote %s" % (
+        grid, float(np.nanmin(L)), float(np.nanmax(L)), res["tier"], ", ".join(res["read"]) or "-", a.eye, a.out))
     return inputs, out
 
 

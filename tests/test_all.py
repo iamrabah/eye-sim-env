@@ -389,6 +389,24 @@ def test_cone_apertures():
         float(np.max(np.abs(loc[inner] - sp))), got[0], got[1], want[0], want[1]))
 
 
+def test_typical_eye():
+    """The typical eye's preset (Thibos 2002: c(4,0) = +0.15 um over 6 mm, OSA). At each pupil's best focus (the eye
+    refocuses), its spherical aberration lowers the point spread's peak sharply at 6 mm and hardly at 3 mm: over the
+    smaller disc the 6 mm aberration is a defocus, which focus removes, plus a fourth-order part 16 times smaller
+    (0.15 / 16 = 0.0094 um over 3 mm). At the 6 mm focus the 3 mm eye is out of focus (that part is the focus shift)."""
+    v = room.Viewer.typical(pupil_mm=3.0)
+    assert v.zernike_um == {(4, 0): 0.15} and v.zernike_pupil_mm == 6.0 and v.pupil_mm == 3.0
+    pix = 0.25 / 60.0
+    ratios = []
+    for pupil in (6.0, 3.0):
+        k0 = optics.psf(550.0, pupil, 0.0, pix, 63)
+        best = max(float(optics.psf(550.0, pupil, dD, pix, 63, zernike_um=v.zernike_um,
+                                    zernike_pupil_mm=v.zernike_pupil_mm).max()) for dD in np.arange(-0.6, 0.61, 0.05))
+        ratios.append(best / float(k0.max()))
+    assert ratios[0] < 0.5 and ratios[1] > 0.95, ratios
+    print("typical eye at best focus: peak of the point spread against a perfect eye %.3f at 6 mm, %.3f at 3 mm" % tuple(ratios))
+
+
 def test_thin_strip_blurs_like_a_tall_image():
     """A strip 9 rows high blurs as the middle row of a square image of the same content (a vertical edge, 1 D of
     defocus, 0.1 arcmin pixels): the point spread is no longer cut to the strip's height (it was cut to
