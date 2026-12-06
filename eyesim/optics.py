@@ -91,24 +91,29 @@ def retinal_image(radiance, wl_nm, pixel_deg, pupil_mm, focus_nm=570.0, extra_de
     cone catches (retina.py)."""
     radiance = np.asarray(radiance, dtype=float)
     H, W, n = radiance.shape
-    if psf_size_px is None:
-        psf_size_px = int(min(H, W) // 2 * 2 - 1)
+    m = int(min(H, W))
+    cap = m if m % 2 == 1 else m - 1                       # the point spread can be no larger than the image
+    psf_size_px = cap if psf_size_px is None else min(int(psf_size_px), cap)
     out = np.empty_like(radiance)
     dD = chromatic_defocus_D(wl_nm, focus_nm) if axial else np.zeros(len(wl_nm))
     ox, oy = (pupil_offset_mm, 0.0) if np.ndim(pupil_offset_mm) == 0 else tuple(pupil_offset_mm)
     shift = transverse_shift_deg(wl_nm, ox, focus_nm) / pixel_deg          # along x (columns)
     shift_y = transverse_shift_deg(wl_nm, oy, focus_nm) / pixel_deg        # along y (rows grow downward)
-    fy = np.fft.fftfreq(H)[:, None]
-    fx = np.fft.fftfreq(W)[None, :]
+    # the image is padded with its own edge values before the Fourier blur and cropped after, so light does not wrap
+    # round from one side of the image to the other
+    pad = psf_size_px // 2 + 1 + int(np.ceil(max(np.abs(shift).max(), np.abs(shift_y).max())))
+    Hp, Wp = H + 2 * pad, W + 2 * pad
+    fy = np.fft.fftfreq(Hp)[:, None]
+    fx = np.fft.fftfreq(Wp)[None, :]
     for i, lam in enumerate(wl_nm):
         k = psf(lam, pupil_mm, dD[i] + extra_defocus_D, pixel_deg, psf_size_px, zernike_um=zernike_um,
                 zernike_pupil_mm=zernike_pupil_mm)
-        K = np.zeros((H, W))
+        K = np.zeros((Hp, Wp))
         s = k.shape[0]
         K[:s, :s] = k
         K = np.roll(K, (-(s // 2), -(s // 2)), axis=(0, 1))
-        F = np.fft.fft2(radiance[..., i]) * np.fft.fft2(K)
+        F = np.fft.fft2(np.pad(radiance[..., i], pad, mode="edge")) * np.fft.fft2(K)
         if shift[i] != 0.0 or shift_y[i] != 0.0:
             F = F * np.exp(-2j * np.pi * (fx * shift[i] - fy * shift_y[i]))
-        out[..., i] = np.real(np.fft.ifft2(F))
+        out[..., i] = np.real(np.fft.ifft2(F))[pad:pad + H, pad:pad + W]
     return out

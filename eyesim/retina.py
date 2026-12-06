@@ -88,3 +88,20 @@ def drift_path(n_steps, dt_s, diffusion_arcmin2_per_s, rng):
     constant, arcmin^2 / s)."""
     sd = np.sqrt(2 * diffusion_arcmin2_per_s * dt_s) / 60.0
     return np.cumsum(rng.normal(0.0, sd, size=(n_steps, 2)), axis=0)
+
+
+def sweep_path(n_frames, dt_s, speed_deg_s, direction_deg, rhythm_hz, duty):
+    """Eye sweeps at a rhythm: each cycle (1 / rhythm_hz seconds) the eye moves at speed_deg_s along direction_deg for the
+    first duty fraction of the cycle and holds still for the rest; successive sweeps go back and forth, so the eye stays
+    near where it began. Returns (n_frames, 2) offsets in degrees (x right, y up)."""
+    t = np.arange(n_frames) * dt_s
+    period = 1.0 / rhythm_hz
+    move = duty * period
+    phase = np.mod(t, period)
+    cycle = np.floor(t / period).astype(int)
+    step = np.minimum(phase, move) * speed_deg_s                    # distance covered within this cycle
+    sign = np.where(cycle % 2 == 0, 1.0, -1.0)
+    base = np.where(cycle % 2 == 0, 0.0, move * speed_deg_s)        # odd cycles start at the far end and come back
+    pos = base + sign * step
+    a = np.radians(direction_deg)
+    return np.column_stack([pos * np.cos(a), pos * np.sin(a)])

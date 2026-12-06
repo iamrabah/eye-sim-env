@@ -10,7 +10,7 @@ from eyesim import data, mosaic, optics, retina, spectra
 def simulate(scene_radiance, wl, scene_pixel_deg, screen, viewer, exposure="white", ambient=None, density=None,
              content=None,
              mosaic_method="weighted_voronoi", mosaic_region_deg=None, mosaic_kw=None, types_kw=None,
-             cone_aperture_deg=None, psf_size_px=31, time_s=0.0, seed=0, drift=None, eye_constants=None):
+             cone_aperture_deg=None, psf_size_px=31, time_s=0.0, seed=0, drift=None, eye_constants=None, sweep=None):
     """Returns the inputs dict. scene_radiance (H0, W0, n) on wl; scene_pixel_deg the scene's pixel size in degrees;
     screen an eyesim.screen.Screen on the same wl; viewer an eyesim.room.Viewer. density: cones per square degree as a
     function of eccentricity (deg); with None no mosaic is made and the cone fields are empty, unless mosaic_method is
@@ -18,7 +18,10 @@ def simulate(scene_radiance, wl, scene_pixel_deg, screen, viewer, exposure="whit
     drift: None or dict(n_frames, dt_s, diffusion_arcmin2_per_s): fixational drift as a random walk of the eye; adds
     'cone_catch_frames' (T, N) and 'drift_deg' (T, 2), each frame read with the mosaic moved by the walk.
     eye_constants: None or retina.EyeConstants: catches become isomerisations a second ('cone_rate'), and with drift each
-    frame carries Poisson photon noise over its dt_s ('cone_rate_frames')."""
+    frame carries Poisson photon noise over its dt_s ('cone_rate_frames').
+    sweep: None or dict(n_frames, dt_s, speed_deg_s, direction_deg, rhythm_hz, duty): the eye sweeping across the scene
+    at a set speed and rhythm (retina.sweep_path), giving 'eye_path_deg' (T, 2), 'cone_catch_frames' (T, N) and
+    'frame_dt_s'; sweep and drift add when both are given."""
     wl = np.asarray(wl, dtype=float)
     if content is not None:
         # encoded content: dict(rgb=(H0, W0, 3) signal in [0, 1], space='srgb', eotf='srgb'). Content has no room
@@ -68,15 +71,25 @@ def simulate(scene_radiance, wl, scene_pixel_deg, screen, viewer, exposure="whit
     made = len(xy) > 0
     if made and eye_constants is not None:
         extra["cone_rate"] = retina.absolute_rate(catch, viewer.pupil_mm, eye_constants, wl, fund)
-    if made and drift is not None:
+    if made and (drift is not None or sweep is not None):
         rng = np.random.default_rng(seed + 1)
-        path = retina.drift_path(drift["n_frames"], drift["dt_s"], drift["diffusion_arcmin2_per_s"], rng)
+        if sweep is not None:
+            path = retina.sweep_path(sweep["n_frames"], sweep["dt_s"], sweep["speed_deg_s"], sweep["direction_deg"],
+                                     sweep["rhythm_hz"], sweep["duty"])
+            dt = sweep["dt_s"]
+            if drift is not None:
+                path = path + retina.drift_path(sweep["n_frames"], dt, drift["diffusion_arcmin2_per_s"], rng)
+        else:
+            path = retina.drift_path(drift["n_frames"], drift["dt_s"], drift["diffusion_arcmin2_per_s"], rng)
+            dt = drift["dt_s"]
+        extra["eye_path_deg"] = path
+        extra["frame_dt_s"] = float(dt)
         frames = np.stack([retina.cone_catches(retinal_lms, pixel_deg, xy + d, typ, ap, origin) for d in path])
         extra["drift_deg"] = path
         extra["cone_catch_frames"] = frames
         if eye_constants is not None:
             rate = retina.absolute_rate(frames, viewer.pupil_mm, eye_constants, wl, fund)
-            extra["cone_rate_frames"] = retina.photon_noise(rate, drift["dt_s"], rng)
+            extra["cone_rate_frames"] = retina.photon_noise(rate, dt, rng)
     white = screen.xyz_of_primaries[:3].sum(axis=0) + screen.xyz_black
     H0, W0 = H // u, W // u
     disp = shown.reshape(H0, u, W0, u, len(wl)).mean(axis=(1, 3))     # what a colorimeter reads per content pixel

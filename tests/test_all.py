@@ -212,6 +212,50 @@ def test_human_mosaic():
         len(m["type"]), 100 * c["voronoi_sides"][6], 100 * c["s_fraction_0.1_to_0.5mm"], c["l_fraction"]))
 
 
+def test_sweep():
+    """The eye's rhythmic sweep: at 2 deg/s, 1.5 Hz and duty 0.5 the eye covers 2 x 0.5 / 1.5 = 0.667 deg per sweep and
+    comes back on the next; over a vertical light/dark edge, the cones that cross it change their catches frame by frame
+    and cones far from it do not."""
+    from eyesim import retina
+    p = retina.sweep_path(400, 0.005, 2.0, 0.0, 1.5, 0.5)
+    assert abs(p[:, 0].max() - 2.0 * 0.5 / 1.5) < 0.011 and abs(p[-1, 1]) < 1e-12
+    v = np.diff(p[:, 0]) / 0.005
+    assert np.isclose(np.abs(v[np.abs(v) > 0]).max(), 2.0)
+    wl = spectra.grid(380, 780, 20)
+    rad = np.zeros((24, 48, len(wl)))
+    rad[:, :24] = 0.02
+    rad[:, 24:] = 0.2
+    s = scr.synthetic_screen(wl, layout="none")
+    dens = lambda e: np.full(np.shape(e), 4000.0)
+    from eyesim import pipeline
+    inp = pipeline.simulate(rad, wl, 1.0 / 60.0, s, room.Viewer(), density=dens, mosaic_region_deg=(-0.3, 0.3, -0.15, 0.15),
+                            mosaic_kw={"iterations": 5, "raster_per_cone": 10},
+                            sweep={"n_frames": 200, "dt_s": 0.005, "speed_deg_s": 0.5, "direction_deg": 0.0, "rhythm_hz": 1.5, "duty": 0.5})
+    fr = inp["cone_catch_frames"]
+    x = inp["cone_xy_deg"][:, 0]
+    near = (x > -0.2) & (x < 0.0)
+    far = (x > 0.25)
+    chg_near = np.abs(np.diff(fr[:, near], axis=0)).sum(axis=0).mean()
+    chg_far = np.abs(np.diff(fr[:, far], axis=0)).sum(axis=0).mean()
+    assert chg_near > 10 * max(chg_far, 1e-12), (chg_near, chg_far)
+    print("sweep: %.3f deg a sweep; catch change near the edge %.3g against far %.3g" % (p[:, 0].max(), chg_near, chg_far))
+
+
+def test_measured_oled():
+    """A measured screen (data/displays/oled_asus_pg27aqdm.csv, i1Pro, CC BY 4.0, see DATA-LICENCES.md): zero beyond its
+    730 nm end, and primaries at the chromaticities read from the data, red (0.672, 0.326), green (0.265, 0.667), blue
+    (0.145, 0.060), to 0.002."""
+    from eyesim import data
+    wl = spectra.grid(380, 780, 5)
+    p, names = data.display_primaries("oled_asus_pg27aqdm", wl)
+    assert names == ["r", "g", "b"] and float(np.abs(p[wl > 730]).max()) == 0.0
+    s = scr.measured_screen("oled_asus_pg27aqdm", wl, peak_nits=100.0)
+    want = ((0.672, 0.326), (0.265, 0.667), (0.145, 0.060))
+    for v, (x, y) in zip(s.xyz_of_primaries[:3], want):
+        assert abs(v[0] / v.sum() - x) < 0.002 and abs(v[1] / v.sum() - y) < 0.002, (v[0] / v.sum(), v[1] / v.sum(), x, y)
+    print("measured OLED: primaries", [tuple(np.round(v[:2] / v.sum(), 3)) for v in s.xyz_of_primaries[:3]])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

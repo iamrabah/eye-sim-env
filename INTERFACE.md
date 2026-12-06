@@ -41,6 +41,7 @@ holds one full `inputs` (load it with `numpy.load`; nested keys are flattened as
 | `cone_rate` | (N,) | isomerisations / s | only when the eye's constants are given |
 | `drift_deg`, `cone_catch_frames` | (T, 2), (T, N) | deg, as `cone_catch` | only with fixational drift: the eye's path and each frame's catches |
 | `cone_rate_frames` | (T, N) | isomerisations / s | with drift and the eye's constants: each frame with photon noise |
+| `eye_path_deg`, `frame_dt_s` | (T, 2), float | deg, s | with a sweep or drift: the eye's path frame by frame and the frame interval (a sweep: the eye crossing the scene at a set speed, back and forth at a set rhythm) |
 
 ## What the model returns
 
