@@ -38,16 +38,20 @@ def save_inputs(path, inputs):
     np.savez_compressed(path, **flat)
 
 
-def default_setup(scene="chart", screen_name="synthetic", step_nm=10.0, density_per_deg2=None, mode="overlay"):
+def default_setup(scene="chart", screen_name="synthetic", step_nm=10.0, density_per_deg2=None, mode="overlay",
+                  with_truths=False):
+    """(wl, radiance, screen, density) for a named scene; with_truths=True adds the scene's separate truths (reflectance,
+    irradiance, surface mask; None for the sweep and loaded files), which are for a scorer and never a model's input."""
     wl = spectra.grid(380.0, 780.0, step_nm)
+    truths = None
     if scene == "chart":
-        rad = room.test_chart(wl, patch_px=20, border_px=4)
+        rad, truths = room.test_chart(wl, patch_px=20, border_px=4, truths=True)
     elif scene == "sweep":
         rad = room.spectral_sweep(wl)
     elif scene == "gradients":
-        rad = room.gradients(wl)
+        rad, truths = room.gradients(wl, truths=True)
     elif scene == "natural":
-        rad = room.natural(wl, height=216, width=384)
+        rad, truths = room.natural(wl, height=216, width=384, truths=True)
     else:
         rad, wl0 = room.load_npz(scene)
         rad = spectra.resample(wl0, rad, wl)
@@ -56,6 +60,8 @@ def default_setup(scene="chart", screen_name="synthetic", step_nm=10.0, density_
     else:
         s = scr.measured_screen(screen_name, wl, peak_nits=100.0, layout="rgb_stripe")
     dens = (lambda e: np.full(np.shape(e), float(density_per_deg2))) if density_per_deg2 else None
+    if with_truths:
+        return wl, rad, s, dens, truths
     return wl, rad, s, dens
 
 
@@ -77,12 +83,14 @@ def main(argv=None):
     ap.add_argument("--out", default="out")
     a = ap.parse_args(argv)
     content = None
+    truths = None
     if a.scene.lower().endswith(".png"):
         content = {"rgb": png.read_png(a.scene), "space": "srgb", "eotf": "srgb"}
         wl, rad, s, dens = default_setup("chart", a.screen, density_per_deg2=a.cone_density or None)
         rad = np.zeros(content["rgb"].shape[:2] + (len(wl),))
     else:
-        wl, rad, s, dens = default_setup(a.scene, a.screen, density_per_deg2=a.cone_density or None)
+        wl, rad, s, dens, truths = default_setup(a.scene, a.screen, density_per_deg2=a.cone_density or None,
+                                                 with_truths=True)
     viewer = room.Viewer(pupil_mm=a.pupil_mm)
     h = a.mosaic_deg / 2.0
     mkw = {"iterations": 15, "raster_per_cone": 20} if a.mosaic_method == "weighted_voronoi" else {}
@@ -115,6 +123,10 @@ def main(argv=None):
                   preview_srgb(inputs["screen_xyz"], float(inputs["screen_white_xyz"][1])))
     save_inputs(os.path.join(a.out, "inputs.npz"), inputs)
     np.savez_compressed(os.path.join(a.out, "output.npz"), **{k: np.asarray(v) for k, v in out.items()})
+    if truths is not None:
+        # written only after the model has returned: the scene's own reflectance and light, for scoring a model's
+        # surface and lighting fields one at a time (a score on the combined field cannot see a swapped split)
+        np.savez_compressed(os.path.join(a.out, "truths.npz"), **truths)
     print("model ran on %s grid; lightness %.2f to %.2f; wrote %s" % (grid, float(np.nanmin(L)), float(np.nanmax(L)), a.out))
     return inputs, out
 

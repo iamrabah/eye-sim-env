@@ -30,9 +30,18 @@ def smooth_reflectance(wl, centre_nm, width_nm, low, high):
     return low + (high - low) * spectra.gaussian_band(wl, centre_nm, width_nm)
 
 
-def test_chart(wl, illuminant="D65", lux=250.0, rows=4, cols=6, patch_px=8, border_px=2):
+def _truths(reflectance, irradiance, surface):
+    """The scene's separate truths, for a scorer only (never part of a model's inputs): reflectance (H, W, n), spectral
+    irradiance (H, W, n) in W m^-2 nm^-1 and a surface mask (H, W); where surface is True, radiance = reflectance x
+    irradiance / pi; elsewhere (an emitter such as the sky) both are NaN."""
+    return {"reflectance": np.asarray(reflectance, dtype=np.float32), "irradiance": np.asarray(irradiance, dtype=np.float32),
+            "surface": np.asarray(surface, dtype=bool)}
+
+
+def test_chart(wl, illuminant="D65", lux=250.0, rows=4, cols=6, patch_px=8, border_px=2, truths=False):
     """A synthetic chart of rows x cols patches under an illuminant: the top row a grey ramp, the others smooth coloured
-    reflectances (SYNTHETIC). Returns radiance (H, W, n), W sr^-1 m^-2 nm^-1, a matte surface: L = rho E / pi."""
+    reflectances (SYNTHETIC). Returns radiance (H, W, n), W sr^-1 m^-2 nm^-1, a matte surface: L = rho E / pi; with
+    truths=True, (radiance, truths) as _truths gives them."""
     wl = np.asarray(wl, dtype=float)
     e_rel = data.illuminant(illuminant, wl)
     cmf = data.cmf_xyz(wl)
@@ -52,7 +61,10 @@ def test_chart(wl, illuminant="D65", lux=250.0, rows=4, cols=6, patch_px=8, bord
                 refl = smooth_reflectance(wl, centres[k], 60.0, 0.05, 0.85)
                 k += 1
             rho[y0:y0 + patch_px, x0:x0 + patch_px] = refl
-    return rho * e / np.pi
+    rad = rho * e / np.pi
+    if truths:
+        return rad, _truths(rho, np.broadcast_to(e, rho.shape), np.ones((H, W), bool))
+    return rad
 
 
 def spectral_sweep(wl, height=24, width=96, nits=100.0, fwhm_nm=10.0):
@@ -75,11 +87,12 @@ def _lit(wl, illuminant, lux):
     return e_rel * lux / (spectra.KM * spectra.integrate(wl, e_rel, cmf[:, 1]))
 
 
-def gradients(wl, width=256, band_px=18, lux=250.0):
+def gradients(wl, width=256, band_px=18, lux=250.0, truths=False):
     """A SYNTHETIC gradient chart under D65, five bands top to bottom: a grey ramp (reflectance 0.02 to 0.95 across);
     a hue sweep (a smooth reflectance band whose centre moves from 420 to 680 nm); a saturation ramp toward a long-
     wavelength band (grey 0.4 to the band); the same toward a short-wavelength band; a grey of 0.5 under light falling
-    from full to 5 percent across. Returns radiance (H, W, n)."""
+    from full to 5 percent across. Returns radiance (H, W, n); with truths=True, (radiance, truths), where the last band
+    is reflectance 0.5 and the light falls (the split a model's surface and lighting fields are scored against)."""
     wl = np.asarray(wl, dtype=float)
     e = _lit(wl, "D65", lux)
     u = np.linspace(0.0, 1.0, width)[:, None]
@@ -88,10 +101,15 @@ def gradients(wl, width=256, band_px=18, lux=250.0):
         np.stack([smooth_reflectance(wl, c, 60.0, 0.05, 0.85) for c in np.linspace(420, 680, width)]),
         (1 - u) * 0.4 + u * smooth_reflectance(wl, 620.0, 60.0, 0.05, 0.85)[None, :],
         (1 - u) * 0.4 + u * smooth_reflectance(wl, 460.0, 60.0, 0.05, 0.85)[None, :],
-        0.5 * (1.0 - 0.95 * u) * np.ones((1, len(wl))),
+        0.5 * np.ones((width, len(wl))),
     ]
-    out = np.concatenate([np.repeat(r[None, :, :], band_px, axis=0) for r in rows], axis=0)
-    return out * e / np.pi
+    lights = [np.ones((width, 1))] * 4 + [(1.0 - 0.95 * u)]
+    rho = np.concatenate([np.repeat(r[None, :, :], band_px, axis=0) for r in rows], axis=0)
+    light = np.concatenate([np.repeat((f * e[None, :])[None, :, :], band_px, axis=0) for f in lights], axis=0)
+    rad = rho * light / np.pi
+    if truths:
+        return rad, _truths(rho, light, np.ones(rho.shape[:2], bool))
+    return rad
 
 
 def _noise(shape, slope, rng):
@@ -105,12 +123,14 @@ def _noise(shape, slope, rng):
     return (z - z.mean()) / z.std()
 
 
-def natural(wl, height=144, width=256, lux=10000.0, seed=1):
+def natural(wl, height=144, width=256, lux=10000.0, seed=1, truths=False):
     """A SYNTHETIC outdoor scene (procedural, not a photograph): a daylight sky graded toward the horizon, and a ground of
     four smooth materials (a vegetation-like reflectance with a rise past 700 nm, a soil-like rising one, a grey rock and
     a dark water) laid out by 1/f noise, shaded by 1/f noise, with a cast shadow lit by the sky's light alone (taken as
     D65 at a fifth) while the sunlit ground has the sun (taken as A's shape mixed half with D65). Every spectrum here is
-    made up for testing and says so; radiance (H, W, n)."""
+    made up for testing and says so; radiance (H, W, n). With truths=True, (radiance, truths): the ground's reflectance
+    (material times its fine texture) and its light (sun times shading, or the shadow's skylight); the sky is an
+    emitter, NaN in both."""
     wl = np.asarray(wl, dtype=float)
     rng = np.random.default_rng(seed)
     sky_rows = int(height * 0.35)
@@ -136,7 +156,16 @@ def natural(wl, height=144, width=256, lux=10000.0, seed=1):
     yy, xx = np.mgrid[0:gh, 0:width]
     shadow = (xx - 0.55 * width) ** 2 / (0.22 * width) ** 2 + (yy - 0.6 * gh) ** 2 / (0.25 * gh) ** 2 < 1.0
     light = np.where(shadow[..., None], 0.2 * d65, sun * shade[..., None])
-    out[sky_rows:] = np.clip(rho * tex[..., None], 0.0, 1.0) * light / np.pi
+    paint = np.clip(rho * tex[..., None], 0.0, 1.0)
+    out[sky_rows:] = paint * light / np.pi
+    if truths:
+        R = np.full(out.shape, np.nan)
+        E = np.full(out.shape, np.nan)
+        R[sky_rows:] = paint
+        E[sky_rows:] = light
+        surf = np.zeros((height, width), bool)
+        surf[sky_rows:] = True
+        return out, _truths(R, E, surf)
     return out
 
 

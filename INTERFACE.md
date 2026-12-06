@@ -63,6 +63,10 @@ own lane.
 measured human cone mosaic over the central `--mosaic-deg` (density by eccentricity, the S-free centre and S spacing, the
 L fraction); the other methods take a uniform `--cone-density`.
 
+With the synthetic scenes (`chart`, `gradients`, `natural`) the runner also writes `truths.npz` after the model has
+returned: the scene's reflectance and irradiance per place and a surface mask (NaN where the scene emits, as the sky).
+They are never part of `inputs`; they let a score look at a model's surface and lighting separately.
+
 ## Optional: the retina's wiring
 
 `eyesim.wiring.run(cone_xy_deg, cone_type, cone_catch, ...)` returns the generator signals and firing rates of ON and OFF

@@ -116,6 +116,36 @@ def test_end_to_end():
     print("end to end: ok, max lightness %.2f" % float(np.max(out["lightness"])))
 
 
+def test_hidden_truths():
+    """Each synthetic scene keeps its separate truths for a scorer: reflectance x irradiance / pi gives the radiance on
+    every surface place (to 1e-6 of the peak; the truths are stored as float32); the gradient chart's last band is paint
+    0.5 under light falling twentyfold across; the sky of the natural scene is an emitter (NaN); the runner writes
+    truths.npz after the model and the saved inputs hold no truth."""
+    from eyesim import run, spectra
+    wl = spectra.grid(380.0, 780.0, 10.0)
+    for name in ("test_chart", "gradients", "natural"):
+        rad, t = getattr(room, name)(wl, truths=True)
+        s = t["surface"]
+        rec = t["reflectance"].astype(float) * t["irradiance"].astype(float) / np.pi
+        assert np.max(np.abs(rec[s] - rad[s])) < 1e-6 * rad.max(), name
+        assert np.array_equal(rad, getattr(room, name)(wl)), name
+    rad, t = room.gradients(wl, truths=True)
+    last = t["reflectance"][-1]
+    e_row = t["irradiance"][-1, :, 20]
+    assert np.allclose(last, 0.5) and abs(e_row[0] / e_row[-1] - 20.0) < 1e-3
+    rad, t = room.natural(wl, truths=True)
+    assert np.all(np.isnan(t["reflectance"][~t["surface"]]))
+    with tempfile.TemporaryDirectory() as d:
+        run.main(["--model", os.path.join(ROOT, "adapters", "cielab.py"), "--out", d])
+        with np.load(os.path.join(d, "truths.npz")) as z:
+            assert set(z.files) == {"reflectance", "irradiance", "surface"}
+        with np.load(os.path.join(d, "inputs.npz")) as z:
+            keys = list(z.files)
+        assert not any(("reflect" in k) or ("irradiance" in k) or ("truth" in k) for k in keys), keys
+    print("hidden truths: rebuild the radiance on all three scenes; gradients' last band paint 0.5, light %.1f to 1" % (
+        e_row[0] / e_row[-1]))
+
+
 def test_png_and_image_input():
     """The PNG writer and reader round-trip exactly; an sRGB image shown on the screen gives the CIELAB lightness the
     screen's own sRGB preview of the chart had (the chart's range 21.25 to 100, to 0.01)."""
