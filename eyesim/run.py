@@ -10,7 +10,7 @@ import os
 
 import numpy as np
 
-from eyesim import mosaic, pipeline, png, room, screen as scr, spectra, waveform
+from eyesim import guard, mosaic, pipeline, png, room, screen as scr, spectra, waveform
 
 
 def load_model(path):
@@ -81,6 +81,10 @@ def main(argv=None):
     ap.add_argument("--colour-by", default="screen", choices=("screen", "scene"),
                     help="colour the traces by the spectrum the screen sends (default) or the room's own spectrum")
     ap.add_argument("--out", default="out")
+    ap.add_argument("--unguarded", action="store_true",
+                    help="call the model in this process without the guard (for debugging; the run record says so)")
+    ap.add_argument("--allow-import", action="append", default=[],
+                    help="a package the model needs besides numpy, loaded before the guard goes on (repeatable; recorded)")
     a = ap.parse_args(argv)
     content = None
     truths = None
@@ -100,10 +104,23 @@ def main(argv=None):
                                mosaic_method=a.mosaic_method,
                                mosaic_region_deg=(-h, h, -h, h),
                                mosaic_kw=mkw if (dens or a.mosaic_method == "human") else None)
-    model = load_model(a.model)
-    out = model(inputs)
-    L, grid = pipeline.check_output(out, inputs)
-    rng = out.get("range", (0.0, 100.0))
+    os.makedirs(a.out, exist_ok=True)
+    inputs_path = os.path.join(a.out, "inputs.npz")
+    save_inputs(inputs_path, inputs)                       # saved and hashed before the model sees anything
+    record_path = os.path.join(a.out, "run_record.json")
+    if a.unguarded:
+        out = load_model(a.model)(inputs)
+        L, grid = pipeline.check_output(out, inputs)
+        rng = out.get("range", (0.0, 100.0))
+        res = {"inputs_sha256": "", "inputs_unchanged": None, "read": [], "tier": "unguarded", "error": ""}
+    else:
+        res = guard.run_model(a.model, inputs_path, a.out, allow_imports=a.allow_import)
+        try:
+            L, grid, rng = guard.check_answer(res, inputs, pipeline.check_output)
+        except ValueError as e:
+            guard.write_record(record_path, a.model, res, False, str(e))
+            raise SystemExit("eyesim: %s (keys read: %s; record in %s)" % (e, ", ".join(res["read"]) or "none", record_path))
+        out = res["out"]
     if grid in ("pixels", "image"):
         src = inputs["display_radiance"] if grid == "pixels" else inputs["screen_radiance"]
         if a.colour_by == "scene":
@@ -116,18 +133,18 @@ def main(argv=None):
         x1 = x0 + inputs["screen_radiance"].shape[1] * inputs["pixel_deg"]
         panel = waveform.from_cones(L, inputs["cone_xy_deg"][:, 0], inputs["cone_radiance"], wl, (x0, x1), value_range=rng,
                                     mode=a.mode)
-    os.makedirs(a.out, exist_ok=True)
     png.write_png(os.path.join(a.out, "waveform.png"), panel)
     png.write_png(os.path.join(a.out, "screen.png"), preview_srgb(inputs["display_xyz"], float(inputs["screen_white_xyz"][1])))
     png.write_png(os.path.join(a.out, "screen_subpixels.png"),
                   preview_srgb(inputs["screen_xyz"], float(inputs["screen_white_xyz"][1])))
-    save_inputs(os.path.join(a.out, "inputs.npz"), inputs)
     np.savez_compressed(os.path.join(a.out, "output.npz"), **{k: np.asarray(v) for k, v in out.items()})
+    guard.write_record(record_path, a.model, res, True)
     if truths is not None:
         # written only after the model has returned: the scene's own reflectance and light, for scoring a model's
         # surface and lighting fields one at a time (a score on the combined field cannot see a swapped split)
         np.savez_compressed(os.path.join(a.out, "truths.npz"), **truths)
-    print("model ran on %s grid; lightness %.2f to %.2f; wrote %s" % (grid, float(np.nanmin(L)), float(np.nanmax(L)), a.out))
+    print("model ran on %s grid; lightness %.2f to %.2f; tier %s (keys read: %s); wrote %s" % (
+        grid, float(np.nanmin(L)), float(np.nanmax(L)), res["tier"], ", ".join(res["read"]) or "-", a.out))
     return inputs, out
 
 

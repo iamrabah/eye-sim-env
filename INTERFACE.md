@@ -43,6 +43,16 @@ holds one full `inputs` (load it with `numpy.load`; nested keys are flattened as
 | `cone_rate_frames` | (T, N) | isomerisations / s | with drift and the eye's constants: each frame with photon noise |
 | `eye_path_deg`, `frame_dt_s` | (T, 2), float | deg, s | with a sweep or drift: the eye's path frame by frame and the frame interval (a sweep: the eye crossing the scene at a set speed, back and forth at a set rhythm) |
 
+## How the runner calls it
+
+The runner saves the inputs and their hash first, then calls your model in its own Python process. There the arrays are
+read-only, and the model may not open files, list folders, start processes or import packages besides numpy and the
+standard library (name any other it needs with `--allow-import NAME`; the record lists it). The runner then checks the
+answer: the shape below, finite values, and a range with lo below hi. Each run writes `run_record.json`: the model file's
+hash, the inputs' hash and whether they were left unchanged, the input keys the model read, and a tier for them: `eye`
+(only the cones, the eye's path and the viewing geometry), `colorimetric` (any XYZ or LMS image) or `oracle` (any
+spectrum). `--unguarded` calls the model in the runner's own process, for debugging; its record says so.
+
 ## What the model returns
 
 A dict with `lightness` on one of three grids: (H0, W0) the content's pixels, (H, W) the image grid of

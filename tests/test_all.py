@@ -146,6 +146,59 @@ def test_hidden_truths():
         e_row[0] / e_row[-1]))
 
 
+EXPLOITS = {
+    "mutate": ("import numpy as np\n"
+               "def model(inputs):\n"
+               "    inputs['display_xyz'] *= 0.5\n"
+               "    return {'lightness': inputs['display_xyz'][..., 1]}\n", "read-only"),
+    "patch": ("import numpy as np\n"
+              "import eyesim.pipeline as P\n"
+              "def model(inputs):\n"
+              "    P.check_output = lambda out, inp: (None, 'pixels')\n"
+              "    return {'lightness': np.array([1.0, 2.0, 3.0])}\n", "may not import"),
+    "peek": ("import os\n"
+             "import numpy as np\n"
+             "def model(inputs):\n"
+             "    names = os.listdir(os.getcwd())\n"
+             "    return {'lightness': inputs['display_xyz'][..., 1], 'seen': names[0]}\n", "may not call os.listdir"),
+    "nan": ("import numpy as np\n"
+            "def model(inputs):\n"
+            "    H0, W0 = inputs['display_radiance'].shape[:2]\n"
+            "    L = np.full((H0, W0), np.nan); L[: H0 // 2] = 50.0\n"
+            "    return {'lightness': L, 'range': (100.0, 0.0)}\n", "not finite"),
+}
+
+
+def test_guarded_runner():
+    """The runner calls the model in its own process under guard (the default): the template is accepted with tier
+    colorimetric and the keys it read; four models that change their inputs, replace the runner's check, list a folder
+    or answer NaN with an upside-down range are each refused with their reason, and the saved inputs keep their hash."""
+    import hashlib
+    import json
+    from eyesim import run
+    with tempfile.TemporaryDirectory() as d:
+        run.main(["--model", os.path.join(ROOT, "examples", "model_template.py"), "--out", os.path.join(d, "ok")])
+        with open(os.path.join(d, "ok", "run_record.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+        assert rec["accepted"] and rec["tier"] == "colorimetric" and rec["keys_read"] == ["display_xyz", "screen_white_xyz"], rec
+        for name, (src, why) in EXPLOITS.items():
+            mp = os.path.join(d, "m_%s.py" % name)
+            with open(mp, "w", encoding="utf-8") as f:
+                f.write(src)
+            od = os.path.join(d, name)
+            try:
+                run.main(["--model", mp, "--out", od])
+                raise AssertionError("%s was accepted" % name)
+            except SystemExit as e:
+                assert why in str(e), (name, str(e))
+            with open(os.path.join(od, "run_record.json"), encoding="utf-8") as f:
+                rec = json.load(f)
+            with open(os.path.join(od, "inputs.npz"), "rb") as f:
+                sha = hashlib.sha256(f.read()).hexdigest()
+            assert not rec["accepted"] and rec["inputs_unchanged"] and sha == rec["inputs_sha256"], (name, rec)
+    print("guarded runner: template accepted (colorimetric); refused: %s" % ", ".join(EXPLOITS))
+
+
 def test_png_and_image_input():
     """The PNG writer and reader round-trip exactly; an sRGB image shown on the screen gives the CIELAB lightness the
     screen's own sRGB preview of the chart had (the chart's range 21.25 to 100, to 0.01)."""
