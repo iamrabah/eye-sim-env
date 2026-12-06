@@ -188,3 +188,50 @@ def load_npz(path):
     """A measured or prepared scene: an .npz with 'radiance' (H, W, n) and 'wavelengths_nm' (n,)."""
     z = np.load(path)
     return z["radiance"], z["wavelengths_nm"]
+
+
+def gap_ring(wl, gap_arcmin=12.0, pixel_arcmin=1.5, radius_deg=2.0, inducer_arcmin=0.0, lux=250.0,
+             surround_centre_nm=600.0, truths=False):
+    """A SYNTHETIC test of how a colour reaches into a closed region: a grey disc of radius_deg, a dark ring just outside it
+    (width a tenth of the radius, reflectance e^-3 of the disc's, natural log 3 below) with ONE gap at the top of width
+    gap_arcmin (0 for none), and a surround of the disc's luminance carrying a desaturated orange (a smooth reflectance
+    band centred at surround_centre_nm, scaled to the disc's luminance). With inducer_arcmin > 0, an orange line of that
+    width runs just inside the dark ring (a coloured inner border). Under D65 at lux. Returns radiance (H, W, n); with
+    truths=True also the scene's truths plus 'disc' and 'gap' masks, so a model's fill can be scored inside the disc by
+    distance from the gap. The widths of the ring and the gaps follow a gap-test design of ratios 1:2:4:8 (gaps of 6, 12,
+    24, 48 arcmin at a 2 deg radius); the ring's darkness, the hue and the inducer width are choices, stated here."""
+    wl = np.asarray(wl, dtype=float)
+    e = _lit(wl, "D65", lux)
+    cmf = data.cmf_xyz(wl)
+    r_px = radius_deg * 60.0 / pixel_arcmin
+    ring_px = 0.1 * r_px
+    half = int(np.ceil(r_px * 1.35))
+    yy, xx = np.mgrid[-half:half + 1, -half:half + 1].astype(float)
+    rad = np.hypot(xx, yy)
+    disc = rad <= r_px
+    ring = (rad > r_px) & (rad <= r_px + ring_px)
+    # the gap: an arc of the ring at the top (y up = negative row) whose chord is gap_arcmin wide
+    # (a half-pixel shift so an even number of pixels makes the width exact)
+    in_gap_cols = np.abs(xx + 0.5) * pixel_arcmin < gap_arcmin / 2.0
+    gap = ring & (yy < 0) & in_gap_cols if gap_arcmin > 0 else np.zeros_like(ring)
+    grey = np.full(len(wl), 0.5)
+    band = smooth_reflectance(wl, surround_centre_nm, 80.0, 0.0, 1.0)
+    y_grey = float(spectra.integrate(wl, grey * e, cmf[:, 1]))
+    # desaturated: half grey, half band, scaled to the disc's luminance
+    orange = 0.5 * grey + 0.5 * band
+    orange = orange * y_grey / float(spectra.integrate(wl, orange * e, cmf[:, 1]))
+    rho = np.empty(rad.shape + (len(wl),))
+    rho[...] = orange
+    rho[disc] = grey
+    rho[ring & ~gap] = grey * np.exp(-3.0)
+    if inducer_arcmin > 0:
+        ind = (rad > r_px - inducer_arcmin / pixel_arcmin) & (rad <= r_px) & ~(
+            (yy < 0) & in_gap_cols if gap_arcmin > 0 else np.zeros_like(rad, bool))
+        rho[ind] = orange
+    rad_out = rho * e / np.pi
+    if truths:
+        t = _truths(rho, np.broadcast_to(e, rho.shape), np.ones(rad.shape, bool))
+        t["disc"] = disc
+        t["gap"] = gap
+        return rad_out, t
+    return rad_out

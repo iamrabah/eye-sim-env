@@ -389,6 +389,26 @@ def test_cone_apertures():
         float(np.max(np.abs(loc[inner] - sp))), got[0], got[1], want[0], want[1]))
 
 
+def test_gap_ring():
+    """The gap-ring scene: gaps drawn 6, 12, 24 and 48 arcmin wide at 1.5 arcmin a pixel; the disc and the orange surround at
+    one luminance; the ring e^-3 of it; the truths rebuild the radiance and hold the disc and gap masks; no gap with 0."""
+    from eyesim import data, spectra
+    wl = spectra.grid(380.0, 780.0, 10.0)
+    cmf = data.cmf_xyz(wl)
+    for g in (6.0, 12.0, 24.0, 48.0):
+        rad, t = room.gap_ring(wl, gap_arcmin=g, truths=True)
+        cols = np.nonzero(t["gap"].any(axis=0))[0]
+        assert abs((cols.max() - cols.min() + 1) * 1.5 - g) < 1e-9, g
+    Y = spectra.KM * spectra.integrate(wl, rad, cmf[:, 1])
+    assert abs(Y[t["disc"]].mean() / Y[0, 0] - 1) < 1e-9
+    ring = (~t["disc"]) & (Y < 0.5 * Y[0, 0])
+    assert abs(Y[ring].mean() / Y[t["disc"]].mean() - np.exp(-3.0)) < 1e-9
+    rec = t["reflectance"].astype(float) * t["irradiance"].astype(float) / np.pi
+    assert np.max(np.abs(rec - rad)) < 1e-6 * rad.max()
+    assert not room.gap_ring(wl, gap_arcmin=0.0, truths=True)[1]["gap"].any()
+    print("gap ring: gaps exact at 6, 12, 24, 48 arcmin; disc and surround one luminance; ring e^-3")
+
+
 def test_rods():
     """Rods placed in the gaps of the human cone mosaic over +-0.3 mm (data/rod_density_mean4_mm.csv, Curcio 1990 Fig. 9A):
     the density in rings at 0.2 and 0.28 mm within 10 percent of the table; the first rod between 100 and 200 um from the
